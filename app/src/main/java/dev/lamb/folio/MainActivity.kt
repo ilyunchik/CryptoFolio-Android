@@ -23,7 +23,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 
 val gold = Color(0xFFFFB62E)
-val muted = Color(0xFF999FAE)
+val muted = Color(0xFFA3AAB8)
 val bg = Color(0xFF101216)
 val panel = Color(0xFF1C1F26)
 val green = Color(0xFF35D4A0)
@@ -32,12 +32,12 @@ val coins = linkedMapOf("BTC" to "Bitcoin","ETH" to "Ethereum","SOL" to "Solana"
     "BNB" to "BNB","USDT" to "Tether","USDC" to "USD Coin")
 fun money(v: Double?) = if (v == null) "—" else "$" + String.format(Locale.US,"%,.2f",v)
 fun short(s: String) = s.take(7) + "…" + s.takeLast(5)
-fun Double.units() = toBigDecimal().stripTrailingZeros().toPlainString()
+fun Double.units() = toBigDecimal().setScale(if (this < 0.000001) 10 else 6, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        enableEdgeToEdge()
+        enableEdgeToEdge(statusBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary=gold, onPrimary=bg,
                 background=bg, surface=panel, onBackground=Color.White)) { Home() }
@@ -109,6 +109,8 @@ class MainActivity : ComponentActivity() {
     val wallets = vm.wallets
     val assets = wallets.flatMap { it.assets() }
     val partial = wallets.any { it.data.isBlank() || JSONObject(it.data).isNull("total") }
+    val scroll = rememberScrollState()
+    LaunchedEffect(tab) { scroll.scrollTo(0) }
     val names = listOf("Портфель","Кошельки","Рынок")
     Surface(color=bg) {
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal=20.dp)) {
@@ -120,7 +122,7 @@ class MainActivity : ComponentActivity() {
                 TextButton({server=true},enabled=!vm.busy){Text("Сервер")}
             }
             if(vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            Column(Modifier.weight(1f).verticalScroll(scroll)) {
                 if(vm.message.isNotEmpty()) Text(vm.message,color=gold,fontSize=13.sp,modifier=Modifier.padding(vertical=10.dp))
                 if(tab==0) {
                     Spacer(Modifier.height(22.dp))
@@ -203,9 +205,10 @@ class MainActivity : ComponentActivity() {
         AlertDialog(onDismissRequest={server=false},title={Text("Адрес API")},
             text={Column {
                 OutlinedTextField(url,{url=it},singleLine=true)
-                Text("Эмулятор: http://10.0.2.2:8000\nUSB с adb reverse: http://127.0.0.1:8000\nДля удалённого сервера используй HTTPS.",fontSize=13.sp)
+                Text("Телефон или эмулятор с adb reverse: http://127.0.0.1:8000\nДля удалённого сервера используй HTTPS.",fontSize=13.sp)
             }},confirmButton={TextButton({vm.configure(url);server=false},
                 enabled=url.matches(Regex("https://[a-zA-Z0-9.-]+(:[0-9]+)?/?|http://(10[.]0[.]2[.]2|127[.]0[.]0[.]1):[0-9]+/?"))){Text("Подключить")}},
             dismissButton={TextButton({server=false}){Text("Отмена")}})
     }
 }
+

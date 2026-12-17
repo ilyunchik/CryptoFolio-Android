@@ -37,7 +37,7 @@ fun Wallet.assets(): List<Asset> {
 class Portfolio(app: Application) : AndroidViewModel(app) {
     private val dao = Room.databaseBuilder(app, WalletDb::class.java, "folio.db").build().wallets()
     private val prefs = app.getSharedPreferences("server", Context.MODE_PRIVATE)
-    var endpoint by mutableStateOf(prefs.getString("url", "http://10.0.2.2:8000")!!)
+    var endpoint by mutableStateOf(prefs.getString("url", "http://127.0.0.1:8000")!!)
         private set
     var wallets by mutableStateOf(emptyList<Wallet>())
         private set
@@ -83,7 +83,7 @@ class Portfolio(app: Application) : AndroidViewModel(app) {
                 }
                 wallets = dao.list()
                 if (remove != null) return@launch
-                val market = async { runCatching { request("/market") }.getOrNull() }
+                val market = async { runCatching { request("/market") }.onFailure { android.util.Log.e("FolioAPI",it.toString()) }.getOrNull() }
                 val failures = wallets.map { w -> async {
                     runCatching {
                         val data = request("/portfolio", w.address)
@@ -105,3 +105,5 @@ class Portfolio(app: Application) : AndroidViewModel(app) {
         }
     }
 }
+
+
