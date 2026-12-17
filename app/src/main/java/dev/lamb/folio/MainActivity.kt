@@ -1,0 +1,211 @@
+package dev.lamb.folio
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.*
+import androidx.lifecycle.viewmodel.compose.viewModel
+import org.json.JSONObject
+import java.util.Locale
+import java.text.SimpleDateFormat
+import java.util.Date
+
+val gold = Color(0xFFFFB62E)
+val muted = Color(0xFF999FAE)
+val bg = Color(0xFF101216)
+val panel = Color(0xFF1C1F26)
+val green = Color(0xFF35D4A0)
+val red = Color(0xFFFF7883)
+val coins = linkedMapOf("BTC" to "Bitcoin","ETH" to "Ethereum","SOL" to "Solana",
+    "BNB" to "BNB","USDT" to "Tether","USDC" to "USD Coin")
+fun money(v: Double?) = if (v == null) "—" else "$" + String.format(Locale.US,"%,.2f",v)
+fun short(s: String) = s.take(7) + "…" + s.takeLast(5)
+fun Double.units() = toBigDecimal().stripTrailingZeros().toPlainString()
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        enableEdgeToEdge()
+        setContent {
+            MaterialTheme(colorScheme = darkColorScheme(primary=gold, onPrimary=bg,
+                background=bg, surface=panel, onBackground=Color.White)) { Home() }
+        }
+    }
+}
+
+@Composable fun Chart(points: List<Double>, color: Color, modifier: Modifier) {
+    Canvas(modifier) {
+        if (points.size < 2) return@Canvas
+        val low = points.min()
+        val span = (points.max()-low).coerceAtLeast(1e-10)
+        val line = Path()
+        points.forEachIndexed { i, p ->
+            val x = i * size.width / points.lastIndex
+            val y = size.height * (0.94f - 0.88f*((p-low)/span).toFloat())
+            if(i==0) line.moveTo(x,y) else line.lineTo(x,y)
+        }
+        drawPath(line,color,style=Stroke(1.6.dp.toPx(),join=StrokeJoin.Round))
+        line.lineTo(size.width,size.height)
+        line.lineTo(0f,size.height)
+        line.close()
+        drawPath(line,Brush.verticalGradient(listOf(color.copy(.19f),Color.Transparent)))
+    }
+}
+
+@Composable fun Heading(label: String) {
+    Text(label,fontSize=21.sp,fontWeight=FontWeight.Bold,modifier=Modifier.padding(vertical=14.dp))
+}
+
+@Composable fun CoinRow(symbol: String, rate: JSONObject?, subtitle: String, value: Double?) {
+    var open by remember(symbol) { mutableStateOf(false) }
+    val h = rate?.optJSONArray("history")
+    val prices = List(h?.length() ?: 0) { h!!.getDouble(it) }
+    val change = if(prices.size > 24) (prices.last()/prices[prices.size-25]-1)*100 else null
+    val tint = if ((change ?: 0.0)>=0) green else red
+    Column(Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical=14.dp)) {
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            val icon = listOf("₿","Ξ","S","B","₮","$")[coins.keys.indexOf(symbol)]
+            val color = listOf(0xFFF7931A,0xFF637DEC,0xFF7654CE,0xFFDCAB19,0xFF159D82,0xFF2676CA)[coins.keys.indexOf(symbol)]
+            Box(Modifier.size(36.dp).background(Color(color),CircleShape),contentAlignment=Alignment.Center) {
+                Text(icon,color=Color.White,fontSize=21.sp,fontWeight=FontWeight.Bold)
+            }
+            Spacer(Modifier.width(11.dp))
+            Column(Modifier.weight(1f)) {
+                Text(symbol,fontWeight=FontWeight.Bold)
+                Text(subtitle,color=muted,fontSize=12.sp)
+            }
+            if (!open) Chart(prices,tint,Modifier.width(58.dp).height(32.dp))
+            Column(Modifier.widthIn(min=102.dp), horizontalAlignment=Alignment.End) {
+                Text(money(value),fontWeight=FontWeight.SemiBold)
+                Text(if(change==null) "—" else String.format(Locale.US,"%+.2f%%",change),
+                    color=if(change==null) muted else tint,fontSize=12.sp)
+            }
+        }
+        if (open) {
+            Text("Курс за 7 дней  ·  "+money(rate?.getDouble("price")),color=muted,modifier=Modifier.padding(top=18.dp))
+            if(prices.isNotEmpty()) Chart(prices,tint,Modifier.fillMaxWidth().height(145.dp))
+            else Text("График недоступен")
+        }
+    }
+    HorizontalDivider(color=panel)
+}
+
+@Composable fun Home(vm: Portfolio = viewModel()) {
+    var tab by remember { mutableIntStateOf(0) }
+    var edit by remember { mutableStateOf<Wallet?>(null) }
+    var server by remember { mutableStateOf(false) }
+    val wallets = vm.wallets
+    val assets = wallets.flatMap { it.assets() }
+    val partial = wallets.any { it.data.isBlank() || JSONObject(it.data).isNull("total") }
+    val names = listOf("Портфель","Кошельки","Рынок")
+    Surface(color=bg) {
+        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal=20.dp)) {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Text("Crypto",fontSize=23.sp,fontWeight=FontWeight.Bold)
+                Text("Folio",color=gold,fontSize=23.sp,fontWeight=FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                TextButton({vm.refresh()},enabled=!vm.busy){Text("Обновить")}
+                TextButton({server=true},enabled=!vm.busy){Text("Сервер")}
+            }
+            if(vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                if(vm.message.isNotEmpty()) Text(vm.message,color=gold,fontSize=13.sp,modifier=Modifier.padding(vertical=10.dp))
+                if(tab==0) {
+                    Spacer(Modifier.height(22.dp))
+                    Text("Стоимость портфеля  /  USD",color=muted)
+                    Text(money(if(partial || wallets.isEmpty()) null else assets.sumOf { it.usd ?: 0.0 }),
+                        fontSize=36.sp,fontWeight=FontWeight.Bold,modifier=Modifier.padding(vertical=6.dp))
+                    val date = wallets.mapNotNull { if(it.data.isBlank()) null else JSONObject(it.data).getLong("updated") }.minOrNull()
+                    if(date!=null) Text("Данные от "+SimpleDateFormat("dd.MM · HH:mm",Locale.US).format(Date(date*1000)),color=muted,fontSize=13.sp)
+                    if(partial) Text("Неполные данные. Проверь вкладку «Кошельки».",color=gold,fontSize=13.sp)
+                    if(assets.isNotEmpty() && !partial) {
+                        Row(Modifier.fillMaxWidth().padding(vertical=18.dp).height(6.dp)) {
+                            assets.groupBy { it.symbol }.entries.sortedByDescending { it.value.sumOf { a->a.usd!! } }.forEach { (s,rows) ->
+                                Box(Modifier.weight(rows.sumOf { it.usd!! }.toFloat().coerceAtLeast(.00001f)).fillMaxHeight()
+                                    .background(Color(listOf(0xFFF7931A,0xFF637DEC,0xFF7654CE,0xFFDCAB19,0xFF159D82,0xFF2676CA)[coins.keys.indexOf(s)])))
+                            }
+                        }
+                    }
+                }
+                if(tab!=2) {
+                    if(wallets.isEmpty()) {
+                        Heading("Добавь первый адрес")
+                        Text("Вставь публичный адрес Bitcoin, Solana или 0x. Для 0x проверим Ethereum и BNB Smart Chain.",color=muted)
+                    }
+                    Button({ edit=Wallet("","") },Modifier.fillMaxWidth().padding(vertical=18.dp).height(50.dp),
+                        enabled=!vm.busy,shape=RoundedCornerShape(12.dp)) { Text("＋  Добавить кошелёк",fontWeight=FontWeight.Bold) }
+                }
+                if(tab==1) {
+                    wallets.forEach { w ->
+                        val json = JSONObject(w.data.ifBlank { "{}" })
+                        Column(Modifier.fillMaxWidth().padding(bottom=12.dp).background(panel,RoundedCornerShape(14.dp))
+                            .clickable(enabled=!vm.busy){edit=w}.padding(16.dp)) {
+                            Text(w.label.ifBlank { short(w.address) },fontWeight=FontWeight.Bold)
+                            Text(short(w.address)+"   ·   Изменить",color=gold,fontSize=13.sp)
+                            if(w.data.isEmpty()) Text("Нет ответа",color=muted)
+                            else if(json.isNull("total")) Text("Нет данных: "+json.getJSONArray("errors").join(", "),color=gold)
+                            else Text(money(json.getDouble("total")),fontSize=21.sp)
+                            w.assets().forEach { Text(it.chain+" · "+it.amount.units()+" "+it.symbol,color=muted) }
+                        }
+                    }
+                } else {
+                    val market = tab==2 || wallets.isEmpty()
+                    Heading(if(market) "Рынок" else "Мои активы")
+                    Text("Стоимость в USD  ·  Изменение курса за 24 ч",color=muted,fontSize=12.sp)
+                    if(market) coins.forEach { (s,name) ->
+                        val rate=vm.rates.optJSONObject(s)
+                        CoinRow(s,rate,name,rate?.getDouble("price"))
+                    } else {
+                        if(assets.isEmpty()) Text("Нет доступных активов",Modifier.padding(vertical=16.dp))
+                        assets.groupBy { it.symbol }.forEach { (s,rows) ->
+                            CoinRow(s,vm.rates.optJSONObject(s),rows.sumOf { it.amount }.units(),
+                                if(rows.any { it.usd==null }) null else rows.sumOf { it.usd!! })
+                        }
+                    }
+                }
+                Text("Поддерживаются BTC, ETH, BNB, SOL, USDT и USDC. Другие токены не включены.",color=muted,fontSize=12.sp,modifier=Modifier.padding(vertical=18.dp))
+            }
+            HorizontalDivider(color=panel)
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+                names.forEachIndexed { i,n -> TextButton({tab=i}) { Text(n,color=if(tab==i) gold else muted) } }
+            }
+        }
+    }
+    edit?.let { old ->
+        var label by remember { mutableStateOf(old.label) }
+        var address by remember { mutableStateOf(old.address) }
+        val valid = address.matches(Regex("0x[0-9a-fA-F]{40}|bc1[ac-hj-np-z02-9]{11,87}|[1-9A-HJ-NP-Za-km-z]{26,44}"))
+        AlertDialog(onDismissRequest={edit=null},title={Text(if(old.address.isBlank()) "Новый кошелёк" else "Кошелёк")},
+            text={Column {
+                OutlinedTextField(label,{label=it.take(32)},label={Text("Название")},singleLine=true)
+                OutlinedTextField(address,{address=it.trim()},label={Text("Публичный адрес")},readOnly=old.address.isNotBlank())
+                Text("Адрес отправится на сервер и узлам сетей. Не вводи приватный ключ или seed-фразу.",fontSize=13.sp,color=muted)
+                if(old.address.isNotEmpty()) TextButton({vm.refresh(remove=old);edit=null}) {Text("Удалить из списка",color=red)}
+            }},confirmButton={TextButton({
+                vm.refresh(Wallet(if(address.startsWith("0x")) address.lowercase() else address,label.trim()))
+                edit=null;tab=1
+            },enabled=valid) {Text("Сохранить")}},dismissButton={TextButton({edit=null}){Text("Отмена")}})
+    }
+    if(server) {
+        var url by remember { mutableStateOf(vm.endpoint) }
+        AlertDialog(onDismissRequest={server=false},title={Text("Адрес API")},
+            text={Column {
+                OutlinedTextField(url,{url=it},singleLine=true)
+                Text("Эмулятор: http://10.0.2.2:8000\nUSB с adb reverse: http://127.0.0.1:8000\nДля удалённого сервера используй HTTPS.",fontSize=13.sp)
+            }},confirmButton={TextButton({vm.configure(url);server=false},
+                enabled=url.matches(Regex("https://[a-zA-Z0-9.-]+(:[0-9]+)?/?|http://(10[.]0[.]2[.]2|127[.]0[.]0[.]1):[0-9]+/?"))){Text("Подключить")}},
+            dismissButton={TextButton({server=false}){Text("Отмена")}})
+    }
+}
