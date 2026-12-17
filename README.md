@@ -2,6 +2,8 @@
 
 Локальный трекер публичных адресов. Kotlin, Jetpack Compose, ViewModel, Room. Android 8.0 и новее. [Скачать APK](https://github.com/ilyunchik/CryptoFolio-Android/releases/latest) · [Сервер и Docker Compose](https://github.com/ilyunchik/CryptoFolio-Backend)
 
+[Макеты шести будущих экранов в Figma](https://www.figma.com/design/5jVaTfUam9Y48vD0EAyKvT/CryptoFolio?node-id=1-2) — выбор валюты, сканирование QR-кода, фильтры, структура портфеля, история и уведомления о цене. Эти функции пока не входят в APK.
+
 ## Запуск
 
 1. На компьютере запустите сервер по инструкции во втором репозитории. Проверьте http://127.0.0.1:8000/health. Приложению нужен сервер и доступ сервера в интернет.
