@@ -68,41 +68,33 @@ class MainActivity : ComponentActivity() {
     Text(label,fontSize=21.sp,fontWeight=FontWeight.Bold,modifier=Modifier.padding(vertical=14.dp))
 }
 
-@Composable fun CoinRow(symbol: String, rate: JSONObject?, subtitle: String, value: Double?) {
-    var open by remember(symbol) { mutableStateOf(false) }
+@Composable fun CoinRow(symbol: String, rate: JSONObject?, subtitle: String, value: Double?, hidden: Boolean = false, onClick: () -> Unit) {
     val h = rate?.optJSONArray("history")
     val prices = List(h?.length() ?: 0) { h!!.getDouble(it) }
     val change = if(prices.size > 24) (prices.last()/prices[prices.size-25]-1)*100 else null
     val tint = if ((change ?: 0.0)>=0) green else red
-    Column(Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical=14.dp)) {
+    Column(Modifier.fillMaxWidth().clickable(onClick=onClick).padding(vertical=14.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically) {
-            val icon = listOf("₿","Ξ","S","B","₮","$")[coins.keys.indexOf(symbol)]
-            val color = listOf(0xFFF7931A,0xFF637DEC,0xFF7654CE,0xFFDCAB19,0xFF159D82,0xFF2676CA)[coins.keys.indexOf(symbol)]
-            Box(Modifier.size(36.dp).background(Color(color),CircleShape),contentAlignment=Alignment.Center) {
-                Text(icon,color=Color.White,fontSize=21.sp,fontWeight=FontWeight.Bold)
-            }
+            Logo(symbol)
             Spacer(Modifier.width(11.dp))
             Column(Modifier.weight(1f)) {
                 Text(symbol,fontWeight=FontWeight.Bold)
                 Text(subtitle,color=muted,fontSize=12.sp)
             }
-            if (!open) Chart(prices,tint,Modifier.width(58.dp).height(32.dp))
-            Column(Modifier.widthIn(min=102.dp), horizontalAlignment=Alignment.End) {
-                Text(money(value),fontWeight=FontWeight.SemiBold)
+            Chart(prices,tint,Modifier.width(46.dp).height(32.dp))
+            Column(Modifier.padding(start=7.dp).widthIn(min=92.dp), horizontalAlignment=Alignment.End) {
+                Text(if(hidden) "••••" else money(value),fontWeight=FontWeight.SemiBold)
                 Text(if(change==null) "—" else String.format(Locale.US,"%+.2f%%",change),
                     color=if(change==null) muted else tint,fontSize=12.sp)
             }
-        }
-        if (open) {
-            Text("Курс за 7 дней  ·  "+money(rate?.getDouble("price")),color=muted,modifier=Modifier.padding(top=18.dp))
-            if(prices.isNotEmpty()) Chart(prices,tint,Modifier.fillMaxWidth().height(145.dp))
-            else Text("График недоступен")
         }
     }
     HorizontalDivider(color=panel)
 }
 
 @Composable fun Home(vm: Portfolio = viewModel()) {
+    var detail by remember { mutableStateOf<String?>(null) }
+    val hidden = vm.hidden
     var tab by remember { mutableIntStateOf(0) }
     var edit by remember { mutableStateOf<Wallet?>(null) }
     var server by remember { mutableStateOf(false) }
@@ -112,6 +104,7 @@ class MainActivity : ComponentActivity() {
     val scroll = rememberScrollState()
     LaunchedEffect(tab) { scroll.scrollTo(0) }
     val names = listOf("Портфель","Кошельки","Рынок")
+    detail?.let { Details(vm,it) {detail=null}; return }
     Surface(color=bg) {
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal=20.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
@@ -124,15 +117,19 @@ class MainActivity : ComponentActivity() {
             if(vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             Column(Modifier.weight(1f).verticalScroll(scroll)) {
                 if(vm.message.isNotEmpty()) Text(vm.message,color=gold,fontSize=13.sp,modifier=Modifier.padding(vertical=10.dp))
+                if(vm.demo) Row(verticalAlignment=Alignment.CenterVertically) {
+                    Text("Демо · публичные адреса",color=gold,modifier=Modifier.weight(1f))
+                    TextButton({vm.switchDemo();tab=0},enabled=!vm.busy){Text("Выйти")}
+                }
                 if(tab==0) {
                     Spacer(Modifier.height(22.dp))
-                    Text("Стоимость портфеля  /  USD",color=muted)
-                    Text(money(if(partial || wallets.isEmpty()) null else assets.sumOf { it.usd ?: 0.0 }),
+                    Row(verticalAlignment=Alignment.CenterVertically) { Text("Стоимость портфеля  /  USD",color=muted); PrivacyButton(hidden,vm::toggleVisibility) }
+                    Text(if(hidden) "••••••" else money(if(partial || wallets.isEmpty()) null else assets.sumOf { it.usd ?: 0.0 }),
                         fontSize=36.sp,fontWeight=FontWeight.Bold,modifier=Modifier.padding(vertical=6.dp))
                     val date = wallets.mapNotNull { if(it.data.isBlank()) null else JSONObject(it.data).getLong("updated") }.minOrNull()
                     if(date!=null) Text("Данные от "+SimpleDateFormat("dd.MM · HH:mm",Locale.US).format(Date(date*1000)),color=muted,fontSize=13.sp)
                     if(partial) Text("Неполные данные. Проверь вкладку «Кошельки».",color=gold,fontSize=13.sp)
-                    if(assets.isNotEmpty() && !partial) {
+                    if(!hidden && assets.isNotEmpty() && !partial) {
                         Row(Modifier.fillMaxWidth().padding(vertical=18.dp).height(6.dp)) {
                             assets.groupBy { it.symbol }.entries.sortedByDescending { it.value.sumOf { a->a.usd!! } }.forEach { (s,rows) ->
                                 Box(Modifier.weight(rows.sumOf { it.usd!! }.toFloat().coerceAtLeast(.00001f)).fillMaxHeight()
@@ -141,7 +138,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                if(tab!=2) {
+                if(tab!=2 && !vm.demo) {
                     if(wallets.isEmpty()) {
                         Heading("Добавь первый адрес")
                         Text("Вставь публичный адрес Bitcoin, Solana или 0x. Для 0x проверим Ethereum и BNB Smart Chain.",color=muted)
@@ -149,17 +146,20 @@ class MainActivity : ComponentActivity() {
                     Button({ edit=Wallet("","") },Modifier.fillMaxWidth().padding(vertical=18.dp).height(50.dp),
                         enabled=!vm.busy,shape=RoundedCornerShape(12.dp)) { Text("＋  Добавить кошелёк",fontWeight=FontWeight.Bold) }
                 }
+                if(!vm.demo && (wallets.isEmpty() || tab==1) && tab!=2) {
+                    TextButton({vm.switchDemo();tab=0},Modifier.fillMaxWidth(),enabled=!vm.busy) {Text("Попробовать деморежим")}
+                }
                 if(tab==1) {
                     wallets.forEach { w ->
                         val json = JSONObject(w.data.ifBlank { "{}" })
                         Column(Modifier.fillMaxWidth().padding(bottom=12.dp).background(panel,RoundedCornerShape(14.dp))
-                            .clickable(enabled=!vm.busy){edit=w}.padding(16.dp)) {
+                            .clickable(enabled=!vm.demo && !vm.busy){edit=w}.padding(16.dp)) {
                             Text(w.label.ifBlank { short(w.address) },fontWeight=FontWeight.Bold)
-                            Text(short(w.address)+"   ·   Изменить",color=gold,fontSize=13.sp)
-                            if(w.data.isEmpty()) Text("Нет ответа",color=muted)
+                            Text(short(w.address)+if(vm.demo) "" else "   ·   Изменить",color=gold,fontSize=13.sp)
+                            if(hidden) Text("••••••") else if(w.data.isEmpty()) Text("Нет ответа",color=muted)
                             else if(json.isNull("total")) Text("Нет данных: "+json.getJSONArray("errors").join(", "),color=gold)
                             else Text(money(json.getDouble("total")),fontSize=21.sp)
-                            w.assets().forEach { Text(it.chain+" · "+it.amount.units()+" "+it.symbol,color=muted) }
+                            if(!hidden) w.assets().forEach { Text(it.chain+" · "+it.amount.units()+" "+it.symbol,color=muted) }
                         }
                     }
                 } else {
@@ -168,12 +168,12 @@ class MainActivity : ComponentActivity() {
                     Text("Стоимость в USD  ·  Изменение курса за 24 ч",color=muted,fontSize=12.sp)
                     if(market) coins.forEach { (s,name) ->
                         val rate=vm.rates.optJSONObject(s)
-                        CoinRow(s,rate,name,rate?.getDouble("price"))
+                        CoinRow(s,rate,name,rate?.getDouble("price")) { detail=s }
                     } else {
                         if(assets.isEmpty()) Text("Нет доступных активов",Modifier.padding(vertical=16.dp))
                         assets.groupBy { it.symbol }.forEach { (s,rows) ->
-                            CoinRow(s,vm.rates.optJSONObject(s),rows.sumOf { it.amount }.units(),
-                                if(rows.any { it.usd==null }) null else rows.sumOf { it.usd!! })
+                            CoinRow(s,vm.rates.optJSONObject(s),if(hidden) "••••" else rows.sumOf { it.amount }.units(),
+                                if(rows.any { it.usd==null }) null else rows.sumOf { it.usd!! },hidden) { detail=s }
                         }
                     }
                 }
@@ -211,4 +211,7 @@ class MainActivity : ComponentActivity() {
             dismissButton={TextButton({server=false}){Text("Отмена")}})
     }
 }
+
+
+
 

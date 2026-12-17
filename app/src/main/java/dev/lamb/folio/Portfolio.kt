@@ -46,6 +46,28 @@ class Portfolio(app: Application) : AndroidViewModel(app) {
     var busy by mutableStateOf(false)
     var message by mutableStateOf("")
 
+    var demo by mutableStateOf(false)
+        private set
+    var hidden by mutableStateOf(prefs.getBoolean("hidden", false))
+        private set
+    fun toggleVisibility() {
+        hidden = !hidden
+        prefs.edit().putBoolean("hidden", hidden).apply()
+    }
+
+    private val samples = listOf(
+        Wallet("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", "Bitcoin Genesis"),
+        Wallet("0xd8da6bf26964af9d7eed9e03e53415d37aa96045", "vitalik.eth"),
+        Wallet("44P5Ct5JkPz76Rs2K6juC65zXMpFRDrHatxcASJ4Dyra", "Wintermute · Solana")
+    )
+    fun switchDemo() {
+        if (busy) return
+        demo = !demo
+        wallets = if (demo) samples else emptyList()
+        refresh()
+    }
+
+    suspend fun history(symbol: String, period: String) = request("/history/$symbol/$period")
     init { refresh() }
 
     fun configure(url: String) {
@@ -76,28 +98,34 @@ class Portfolio(app: Application) : AndroidViewModel(app) {
         message = ""
         viewModelScope.launch {
             try {
+                if (demo && (remove != null || add != null)) return@launch
                 remove?.let { dao.remove(it) }
                 add?.let { w ->
                     val old = dao.list().find { it.address == w.address }
                     dao.save(w.copy(data = old?.data.orEmpty()))
                 }
-                wallets = dao.list()
+                if (!demo) wallets = dao.list()
                 if (remove != null) return@launch
                 val market = async { runCatching { request("/market") }.onFailure { android.util.Log.e("FolioAPI",it.toString()) }.getOrNull() }
-                val failures = wallets.map { w -> async {
+                val results = wallets.map { w -> async {
                     runCatching {
                         val data = request("/portfolio", w.address)
                         data.getJSONArray("assets")
-                        dao.save(w.copy(data = data.toString()))
-                    }.isFailure
+                        w.copy(data = data.toString())
+                    }.getOrNull()
                 } }.awaitAll()
                 val fresh = market.await()
                 if (fresh != null) {
                     rates = fresh
                     prefs.edit().putString("market", fresh.toString()).apply()
                 }
-                wallets = dao.list()
-                if (fresh == null || failures.any { it })
+                if (demo) {
+                    wallets = wallets.mapIndexed { i, w -> results[i] ?: w }
+                } else {
+                    results.filterNotNull().forEach { dao.save(it) }
+                    wallets = dao.list()
+                }
+                if (fresh == null || results.any { it == null })
                     message = "Не все данные обновлены. Проверь адреса и сервер. Сохранённые значения могут устареть."
             } catch (e: Exception) {
                 message = "Не удалось обновить данные"
@@ -105,5 +133,7 @@ class Portfolio(app: Application) : AndroidViewModel(app) {
         }
     }
 }
+
+
 
 

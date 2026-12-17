@@ -10,7 +10,7 @@ android {
         applicationId = "dev.lamb.folio"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
+        versionCode = 2
         versionName = "1.0"
     }
     buildFeatures { compose = true }
@@ -25,4 +25,5 @@ dependencies {
     implementation("androidx.room:room-runtime:2.8.4")
     ksp("androidx.room:room-compiler:2.8.4")
 }
+
 
