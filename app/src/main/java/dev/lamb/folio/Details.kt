@@ -85,7 +85,7 @@ private data class Quote(val time: Long, val price: Double)
                 }
             }
             if(failed) {
-                Text("Нет данных за этот период. Проверь подключение к серверу.")
+                Text("Нет данных за этот период. Проверь подключение к интернету.")
                 TextButton({attempt++}) {Text("Повторить")}
             } else if(points.size<2) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())

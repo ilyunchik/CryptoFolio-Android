@@ -8,8 +8,6 @@ import androidx.lifecycle.viewModelScope
 import androidx.room.*
 import kotlinx.coroutines.*
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 
 @Entity
 data class Wallet(@PrimaryKey val address: String, val label: String, val data: String = "")
@@ -37,7 +35,7 @@ fun Wallet.assets(): List<Asset> {
 class Portfolio(app: Application) : AndroidViewModel(app) {
     private val dao = Room.databaseBuilder(app, WalletDb::class.java, "folio.db").build().wallets()
     private val prefs = app.getSharedPreferences("server", Context.MODE_PRIVATE)
-    var endpoint by mutableStateOf(prefs.getString("url", "http://127.0.0.1:8000")!!)
+    var endpoint by mutableStateOf(prefs.getString("url", "").orEmpty().takeUnless { it == "http://127.0.0.1:8000" && !prefs.contains("modeSelected") }.orEmpty())
         private set
     var wallets by mutableStateOf(emptyList<Wallet>())
         private set
@@ -67,29 +65,24 @@ class Portfolio(app: Application) : AndroidViewModel(app) {
         refresh()
     }
 
-    suspend fun history(symbol: String, period: String) = request("/history/$symbol/$period")
+    suspend fun history(symbol: String, period: String) = withContext(Dispatchers.IO) {
+        fromServer("/history/$symbol/$period") ?: DirectApi.history(symbol,period)
+    }
     init { refresh() }
 
     fun configure(url: String) {
         endpoint = url.trim().trimEnd('/')
-        prefs.edit().putString("url", endpoint).apply()
+        prefs.edit().putString("url", endpoint).putBoolean("modeSelected",true).apply()
         refresh()
     }
 
-    private suspend fun request(path: String, address: String? = null) = withContext(Dispatchers.IO) {
-        val conn = URL(endpoint + path).openConnection() as HttpURLConnection
-        try {
-            conn.connectTimeout = 5000
-            conn.readTimeout = 25000
-            conn.instanceFollowRedirects = false
-            if (address != null) {
-                conn.doOutput = true
-                conn.setRequestProperty("Content-Type", "application/json")
-                conn.outputStream.use { it.write(JSONObject().put("address", address).toString().toByteArray()) }
-            }
-            check(conn.responseCode == 200)
-            JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-        } finally { conn.disconnect() }
+    private fun fromServer(path: String, address: String? = null): JSONObject? {
+        val base = endpoint
+        if (base.isBlank()) return null
+        return runCatching {
+            val body = address?.let { JSONObject().put("address", it) }
+            JSONObject(fetchJson(base + path, body))
+        }.getOrNull()
     }
 
     fun refresh(add: Wallet? = null, remove: Wallet? = null) {
@@ -106,10 +99,12 @@ class Portfolio(app: Application) : AndroidViewModel(app) {
                 }
                 if (!demo) wallets = dao.list()
                 if (remove != null) return@launch
-                val market = async { runCatching { request("/market") }.onFailure { android.util.Log.e("FolioAPI",it.toString()) }.getOrNull() }
-                val results = wallets.map { w -> async {
+                val market = async(Dispatchers.IO) {
+                    fromServer("/market") ?: runCatching { DirectApi.market() }.getOrNull()
+                }
+                val results = wallets.map { w -> async(Dispatchers.IO) {
                     runCatching {
-                        val data = request("/portfolio", w.address)
+                        val data = fromServer("/portfolio", w.address) ?: DirectApi.portfolio(w.address, market)
                         data.getJSONArray("assets")
                         w.copy(data = data.toString())
                     }.getOrNull()
@@ -125,8 +120,8 @@ class Portfolio(app: Application) : AndroidViewModel(app) {
                     results.filterNotNull().forEach { dao.save(it) }
                     wallets = dao.list()
                 }
-                if (fresh == null || results.any { it == null })
-                    message = "Не все данные обновлены. Проверь адреса и сервер. Сохранённые значения могут устареть."
+                if (fresh == null || fresh.length() < 6 || results.any { it == null })
+                    message = "Не все данные обновлены. Проверь адреса и интернет. Сохранённые значения могут устареть."
             } catch (e: Exception) {
                 message = "Не удалось обновить данные"
             } finally { busy = false }

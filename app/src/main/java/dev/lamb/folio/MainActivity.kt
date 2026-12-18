@@ -188,12 +188,12 @@ class MainActivity : ComponentActivity() {
     edit?.let { old ->
         var label by remember { mutableStateOf(old.label) }
         var address by remember { mutableStateOf(old.address) }
-        val valid = address.matches(Regex("0x[0-9a-fA-F]{40}|bc1[ac-hj-np-z02-9]{11,87}|[1-9A-HJ-NP-Za-km-z]{26,44}"))
+        val valid = DirectApi.chains(address).isNotEmpty()
         AlertDialog(onDismissRequest={edit=null},title={Text(if(old.address.isBlank()) "Новый кошелёк" else "Кошелёк")},
             text={Column {
                 OutlinedTextField(label,{label=it.take(32)},label={Text("Название")},singleLine=true)
                 OutlinedTextField(address,{address=it.trim()},label={Text("Публичный адрес")},readOnly=old.address.isNotBlank())
-                Text("Адрес отправится на сервер и узлам сетей. Не вводи приватный ключ или seed-фразу.",fontSize=13.sp,color=muted)
+                Text("Публичный адрес получат узлы сетей или выбранный сервер. Не вводи приватный ключ или seed-фразу.",fontSize=13.sp,color=muted)
                 if(old.address.isNotEmpty()) TextButton({vm.refresh(remove=old);edit=null}) {Text("Удалить из списка",color=red)}
             }},confirmButton={TextButton({
                 vm.refresh(Wallet(if(address.startsWith("0x")) address.lowercase() else address,label.trim()))
@@ -204,8 +204,9 @@ class MainActivity : ComponentActivity() {
         var url by remember { mutableStateOf(vm.endpoint) }
         AlertDialog(onDismissRequest={server=false},title={Text("Адрес API")},
             text={Column {
-                OutlinedTextField(url,{url=it},singleLine=true)
-                Text("Телефон или эмулятор с adb reverse: http://127.0.0.1:8000\nДля удалённого сервера используй HTTPS.",fontSize=13.sp)
+                OutlinedTextField(url,{url=it},singleLine=true,placeholder={Text("Напрямую")})
+                if (vm.endpoint.isNotEmpty()) TextButton({vm.configure("");server=false}) { Text("Работать напрямую") }
+                Text("По умолчанию запросы идут напрямую. Если сервер недоступен, приложение обратится к поставщикам данных.\nЛокально с adb reverse — http://127.0.0.1:8000",fontSize=13.sp)
             }},confirmButton={TextButton({vm.configure(url);server=false},
                 enabled=url.matches(Regex("https://[a-zA-Z0-9.-]+(:[0-9]+)?/?|http://(10[.]0[.]2[.]2|127[.]0[.]0[.]1):[0-9]+/?"))){Text("Подключить")}},
             dismissButton={TextButton({server=false}){Text("Отмена")}})
